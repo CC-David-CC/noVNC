@@ -7,13 +7,18 @@ export function mount(host) {
     const root = element.attachShadow({mode: 'open'});
     root.innerHTML = `
         <link rel="stylesheet" href="${new URL('./webos.css', import.meta.url)}">
-        <header><label>Machine <select></select></label><button type="button">Connect</button><span role="status"></span></header>
+        <header><label>Machine <select name="machine" aria-label="Machine"></select></label>
+            <label>Session <select name="mode" aria-label="Session">
+                <option value="monitor" selected>Share monitor</option>
+                <option value="workspace">My workspace</option>
+            </select></label><button type="button">Connect</button><span role="status"></span></header>
         <form hidden><label>Username <input name="username" autocomplete="off"></label>
             <label>Password <input name="password" type="password" autocomplete="off"></label>
             <button>Sign in to remote desktop</button></form>
         <div class="screen"></div>`;
     const button = root.querySelector('header button');
-    const machine = root.querySelector('select');
+    const machine = root.querySelector('[name=machine]');
+    const mode = root.querySelector('[name=mode]');
     for (const [id, name] of [['r730', 'R730'], ['llm-49', 'llm-49'], ['llm-79', 'llm-79'], ['llm-60', 'llm-60']]) {
         const option = doc.createElement('option');
         option.value = id;
@@ -37,6 +42,7 @@ export function mount(host) {
         form.hidden = true;
         button.textContent = 'Connect';
         machine.disabled = false;
+        mode.disabled = false;
         status.textContent = message;
     }
 
@@ -51,11 +57,12 @@ export function mount(host) {
         const target = machine.value;
         const label = machine.selectedOptions[0].textContent;
         machine.disabled = true;
+        mode.disabled = true;
         status.textContent = `Connecting to ${label}…`;
         let channel;
         try {
             // The host supplies a freshly authorized channel for this fixed target.
-            channel = await host.remoteDesktop.openChannel(target, {signal: current.signal});
+            channel = await host.remoteDesktop.openChannel(target, {mode: mode.value, signal: current.signal});
             if (current.signal.aborted) {
                 channel.close();
                 return;
