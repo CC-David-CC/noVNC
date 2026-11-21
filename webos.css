@@ -1,0 +1,5 @@
+:host { display: flex; min-width: 0; min-height: 0; height: 100%; flex-direction: column; }
+header, form { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; padding: .5rem; font: inherit; }
+button, input { font: inherit; }
+[hidden] { display: none; }
+.screen { flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: #17232b; }
