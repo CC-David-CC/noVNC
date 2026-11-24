@@ -19,7 +19,9 @@ export function mount(host) {
     const button = root.querySelector('header button');
     const machine = root.querySelector('[name=machine]');
     const mode = root.querySelector('[name=mode]');
-    for (const [id, name] of [['r730', 'R730'], ['llm-49', 'llm-49'], ['llm-79', 'llm-79'], ['llm-60', 'llm-60']]) {
+    const defaultTargets = [['r730', 'R730'], ['llm-49', 'llm-49'], ['llm-79', 'llm-79'], ['llm-60', 'llm-60']];
+    if (host.remoteDesktop?.monitorOnly) mode.querySelector('[value=workspace]').disabled = true;
+    for (const [id, name] of host.remoteDesktop?.targets ?? defaultTargets) {
         const option = doc.createElement('option');
         option.value = id;
         option.textContent = name;
