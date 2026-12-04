@@ -77,6 +77,13 @@ protocol stream.
     if the remote session is smaller than its container, or handled
     according to `clipViewport` if it is larger. Disabled by default.
 
+`viewportPixelRatio`
+  - Accepts a positive number of display pixels per CSS pixel. When
+    `scaleViewport` is enabled, each framebuffer pixel occupies at most
+    one display pixel at this ratio. When `resizeSession` is enabled,
+    the client requests the container size in display pixels. The
+    default `null` fits the framebuffer to the container in CSS pixels.
+
 `viewOnly`
   - Is a `boolean` indicating if any events (e.g. key presses or mouse
     movement) should be prevented from being sent to the server.

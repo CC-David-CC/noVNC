@@ -970,6 +970,20 @@ describe('Remote Frame Buffer protocol client', function () {
             sendExtendedDesktopSize(client, 0, 0, 4, 4, 0x7890abcd, 0x12345678);
         });
 
+        it('should limit magnification to one display pixel in native mode', function () {
+            client.viewportPixelRatio = 2;
+            expect(client._display.scale).to.equal(0.5);
+
+            client.viewportPixelRatio = null;
+            expect(client._display.scale).to.equal(17.5);
+        });
+
+        it('should fit a larger framebuffer inside a native-pixel viewport', function () {
+            client.viewportPixelRatio = 2;
+            sendExtendedDesktopSize(client, 0, 0, 280, 160, 0x7890abcd, 0x12345678);
+            expect(client._display.scale).to.equal(0.25);
+        });
+
         it('should update display scale factor when changing the property', function () {
             const spy = sinon.spy(client._display, "scale", ["set"]);
             sinon.spy(client._display, "autoscale");
@@ -1083,6 +1097,19 @@ describe('Remote Frame Buffer protocol client', function () {
 
         afterEach(function () {
             RFB.messages.setDesktopSize.restore();
+        });
+
+        it('should resize a private desktop in display pixels when density changes', function () {
+            client.viewportPixelRatio = 2;
+            expect(RFB.messages.setDesktopSize).to.have.been.calledOnce;
+            expect(RFB.messages.setDesktopSize).to.have.been.calledWith(
+                sinon.match.object, 140, 160, 0x7890abcd, 0x12345678);
+        });
+
+        it('should preserve the shared monitor resolution when density changes', function () {
+            client.resizeSession = false;
+            client.viewportPixelRatio = 2;
+            expect(RFB.messages.setDesktopSize).to.not.have.been.called;
         });
 
         it('should only request a resize when turned on', function () {

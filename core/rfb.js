@@ -298,6 +298,7 @@ export default class RFB extends EventTargetMixin {
         this._clippingViewport = false;
         this._scaleViewport = false;
         this._resizeSession = false;
+        this._viewportPixelRatio = null;
 
         this._showDotCursor = false;
 
@@ -362,6 +363,17 @@ export default class RFB extends EventTargetMixin {
         if (resize) {
             this._requestRemoteResize();
         }
+    }
+
+    get viewportPixelRatio() { return this._viewportPixelRatio; }
+    set viewportPixelRatio(ratio) {
+        if (ratio !== null && (!Number.isFinite(ratio) || ratio <= 0)) {
+            throw new RangeError("Expected a positive viewport pixel ratio");
+        }
+        if (ratio === this._viewportPixelRatio) return;
+        this._viewportPixelRatio = ratio;
+        this._updateScale();
+        this._requestRemoteResize();
     }
 
     get showDotCursor() { return this._showDotCursor; }
@@ -778,6 +790,10 @@ export default class RFB extends EventTargetMixin {
             this._display.scale = 1.0;
         } else {
             const size = this._screenSize();
+            if (this._viewportPixelRatio !== null) {
+                size.w = Math.min(size.w, this._display.width / this._viewportPixelRatio);
+                size.h = Math.min(size.h, this._display.height / this._viewportPixelRatio);
+            }
             this._display.autoscale(size.w, size.h);
         }
         this._fixScrollbars();
@@ -812,19 +828,21 @@ export default class RFB extends EventTargetMixin {
 
         const size = this._screenSize();
 
-        // Do we actually change anything?
-        if (size.w === this._fbWidth && size.h === this._fbHeight) {
+        const ratio = this._viewportPixelRatio ?? 1;
+        const width = Math.min(65535, Math.floor(size.w * ratio));
+        const height = Math.min(65535, Math.floor(size.h * ratio));
+        if (!width || !height || (width === this._fbWidth && height === this._fbHeight)) {
             return;
         }
 
         this._pendingRemoteResize = true;
         this._lastResize = Date.now();
         RFB.messages.setDesktopSize(this._sock,
-                                    Math.floor(size.w), Math.floor(size.h),
+                                    width, height,
                                     this._screenID, this._screenFlags);
 
         Log.Debug('Requested new desktop size: ' +
-                   size.w + 'x' + size.h);
+                   width + 'x' + height);
     }
 
     // Gets the the size of the available screen

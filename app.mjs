@@ -11,6 +11,9 @@ export function mount(host) {
             <label>Session <select name="mode" aria-label="Session">
                 <option value="monitor" selected>Share monitor</option>
                 <option value="workspace">My workspace</option>
+            </select></label><label>Scale <select name="scale" aria-label="Scale">
+                <option value="native">Native pixels</option>
+                <option value="fit">Fit window</option>
             </select></label><button type="button">Connect</button><span role="status"></span></header>
         <form hidden><label>Username <input name="username" autocomplete="off"></label>
             <label>Password <input name="password" type="password" autocomplete="off"></label>
@@ -19,6 +22,7 @@ export function mount(host) {
     const button = root.querySelector('header button');
     const machine = root.querySelector('[name=machine]');
     const mode = root.querySelector('[name=mode]');
+    const scale = root.querySelector('[name=scale]');
     const defaultTargets = [['r730', 'R730'], ['llm-49', 'llm-49'], ['llm-79', 'llm-79'], ['llm-60', 'llm-60']];
     const status = root.querySelector('[role=status]');
     const screen = root.querySelector('.screen');
@@ -27,6 +31,19 @@ export function mount(host) {
     let attempt = null;
     let viewer = null;
     let destinations = [];
+
+    function applyScale() {
+        if (viewer) viewer.viewportPixelRatio = scale.value === 'native' ? doc.defaultView.devicePixelRatio : null;
+    }
+    function observeDensity() {
+        const win = doc.defaultView;
+        win.matchMedia(`(resolution: ${win.devicePixelRatio}dppx)`).addEventListener('change', () => {
+            applyScale();
+            observeDensity();
+        }, {once: true, signal: lifecycle.signal});
+    }
+    observeDensity();
+    scale.addEventListener('change', applyScale, {signal: lifecycle.signal});
 
     function selectMachine() {
         for (const option of mode.options) {
@@ -92,6 +109,8 @@ export function mount(host) {
             const session = new RFB(screen, channel);
             viewer = session;
             session.scaleViewport = true;
+            applyScale();
+            session.resizeSession = mode.value === 'workspace';
             const options = {signal: current.signal};
             session.addEventListener('connect', () => {
                 button.textContent = 'Disconnect';

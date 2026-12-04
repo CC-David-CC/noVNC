@@ -14,6 +14,11 @@ The host must hand it to the viewer before any RFB bytes
 can arrive. Closing the view cancels a pending connection and disconnects
 the active viewer. A host without this capability displays an unavailable state.
 
+**Native pixels** uses the browser's display density. The private workspace
+adjusts its resolution when the window changes size. The shared monitor
+keeps its own resolution and scales down to fit a smaller window. Choose
+**Fit window** to fill the available space at the browser's CSS scale.
+
 The relay binds each single-use ticket to the account's stable subject,
 session and configured connector. Each destination admits one connection at
 a time. The monitor and the workspace can run concurrently. The gateway
