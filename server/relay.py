@@ -1,4 +1,4 @@
-"""Serve one fixed monitor through a signed, owner-only RFB relay."""
+"""Relay signed WebOS sessions to their assigned monitor or workspace."""
 
 import asyncio
 from dataclasses import dataclass
@@ -15,54 +15,68 @@ from webos_storage.policy import Denied
 
 PATH = '/remote-desktop-wire'
 PROTOCOL = 'webos-rfb.v1'
-TARGET = 'llm-49'
-MODE = 'monitor'
 TICKET_TTL = 20
 MAX_CHUNK = 65536
 
 
 @dataclass(frozen=True)
+class Destination:
+    subject: str
+    target: str
+    mode: str
+    command: Path
+
+    def __post_init__(self):
+        if not self.subject.startswith('user:') or str(uuid.UUID(self.subject[5:])) != self.subject[5:]:
+            raise ValueError('A registered WebOS subject is required')
+        if not self.command.is_absolute() or not self.command.is_file():
+            raise ValueError('An installed desktop connector is required')
+
+
+@dataclass(frozen=True)
 class Ticket:
+    destination: Destination
     session: str
     expires: float
     session_deadline: int
 
 
 class OwnerRelay:
-    def __init__(self, origin, owner, command, active_session, clock=time.time):
-        if not owner.startswith('user:') or str(uuid.UUID(owner[5:])) != owner[5:]:
-            raise ValueError('A registered WebOS subject is required')
-        command = Path(command)
-        if not command.is_absolute() or not command.is_file():
-            raise ValueError('An installed monitor connector is required')
+    def __init__(self, origin, owner, command, active_session, clock=time.time, *, workspace=None):
         self.origin = origin
-        self.owner = owner
-        self.command = command
+        self.destinations = [Destination(owner, 'llm-49', 'monitor', Path(command))]
+        if workspace is not None:
+            if not isinstance(workspace, dict) or set(workspace) != {'subject', 'command'}:
+                raise ValueError('A workspace subject and connector are required')
+            self.destinations.append(Destination(workspace['subject'], 'llm-79', 'workspace', Path(workspace['command'])))
         self.active_session = active_session
         self.clock = clock
         self.tickets = {}
         self.lock = threading.Lock()
-        self.connected = False
+        self.connected = set()
 
     def issue(self, principal, fields):
-        if (
-            principal.kind != 'registered'
-            or principal.sub != self.owner
-            or not self.active_session(self.owner, principal.sid)
-        ):
-            raise Denied('Remote desktop is available to the owner account.')
-        if fields != {'resource': 'remote-desktop', 'operation': 'monitor-ticket', 'target': TARGET, 'mode': MODE}:
-            raise Denied('This monitor is unavailable.')
+        if principal.kind != 'registered' or not self.active_session(principal.sub, principal.sid):
+            raise Denied('Sign in to use Remote Desktop.')
+        assigned = [dest for dest in self.destinations if dest.subject == principal.sub]
+        if fields == {'resource': 'remote-desktop', 'operation': 'list'}:
+            return {'destinations': [{'target': dest.target, 'mode': dest.mode} for dest in assigned]}
+        for dest in assigned:
+            if fields == {'resource': 'remote-desktop', 'operation': 'monitor-ticket',
+                          'target': dest.target, 'mode': dest.mode}:
+                break
+        else:
+            raise Denied('This remote desktop is unavailable.')
         now = self.clock()
         deadline = min(now + TICKET_TTL, principal.deadline)
         if deadline <= now:
             raise Denied('The session expired.')
         with self.lock:
             self.tickets = {token: entry for token, entry in self.tickets.items() if entry.expires > now}
-            if len(self.tickets) >= 8:
-                raise Denied('Try opening the monitor again in a moment.')
+            if sum(ticket.destination.subject == principal.sub for ticket in self.tickets.values()) >= 8:
+                raise Denied('Try opening the desktop again in a moment.')
             token = secrets.token_urlsafe(32)
-            self.tickets[token] = Ticket(principal.sid, deadline, principal.deadline)
+            self.tickets[token] = Ticket(dest, principal.sid, deadline, principal.deadline)
         return {'ticket': token, 'path': PATH}
 
     def claim(self, token):
@@ -83,15 +97,16 @@ class OwnerRelay:
         if not match or not socket.can_prepare(request).ok:
             raise web.HTTPForbidden()
         ticket = self.claim(match[1])
-        if not await asyncio.to_thread(self.active_session, self.owner, ticket.session):
+        dest = ticket.destination
+        if not await asyncio.to_thread(self.active_session, dest.subject, ticket.session):
             raise web.HTTPForbidden()
-        if self.connected:
-            raise web.HTTPConflict(text='Another owner browser is using the monitor.')
-        self.connected = True
+        if dest in self.connected:
+            raise web.HTTPConflict(text='Another browser is using this desktop.')
+        self.connected.add(dest)
         process = None
         try:
             process = await asyncio.create_subprocess_exec(
-                self.command,
+                dest.command,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
@@ -107,14 +122,14 @@ class OwnerRelay:
                         pass
                     await process.wait()
             finally:
-                self.connected = False
+                self.connected.discard(dest)
         await socket.close()
         return socket
 
     async def bridge(self, socket, process, ticket):
         async def monitor_session():
             while self.clock() < ticket.session_deadline:
-                if not await asyncio.to_thread(self.active_session, self.owner, ticket.session):
+                if not await asyncio.to_thread(self.active_session, ticket.destination.subject, ticket.session):
                     break
                 await asyncio.sleep(2)
 

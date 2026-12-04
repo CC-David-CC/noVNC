@@ -20,19 +20,39 @@ export function mount(host) {
     const machine = root.querySelector('[name=machine]');
     const mode = root.querySelector('[name=mode]');
     const defaultTargets = [['r730', 'R730'], ['llm-49', 'llm-49'], ['llm-79', 'llm-79'], ['llm-60', 'llm-60']];
-    if (host.remoteDesktop?.monitorOnly) mode.querySelector('[value=workspace]').disabled = true;
-    for (const [id, name] of host.remoteDesktop?.targets ?? defaultTargets) {
-        const option = doc.createElement('option');
-        option.value = id;
-        option.textContent = name;
-        machine.append(option);
-    }
     const status = root.querySelector('[role=status]');
     const screen = root.querySelector('.screen');
     const form = root.querySelector('form');
     const lifecycle = new AbortController();
     let attempt = null;
     let viewer = null;
+    let destinations = [];
+
+    function selectMachine() {
+        for (const option of mode.options) {
+            option.disabled = !destinations.some(d => d.target === machine.value && d.mode === option.value);
+        }
+        if (mode.selectedOptions[0]?.disabled || !mode.value) {
+            mode.value = Array.from(mode.options).find(option => !option.disabled)?.value ?? '';
+        }
+    }
+
+    function populate(list) {
+        if (lifecycle.signal.aborted) return;
+        destinations = list;
+        machine.replaceChildren();
+        for (const [id, name] of new Map(list.map(d => [d.target, d.name ?? d.target]))) {
+            const option = doc.createElement('option');
+            option.value = id;
+            option.textContent = name;
+            machine.append(option);
+        }
+        selectMachine();
+        button.disabled = !list.length || !host.remoteDesktop?.openChannel;
+        machine.disabled = mode.disabled = button.disabled;
+        status.textContent = list.length ? '' : 'No remote desktop is assigned to this account.';
+    }
+    machine.addEventListener('change', selectMachine, {signal: lifecycle.signal});
 
     function reset(message) {
         attempt?.abort();
@@ -107,7 +127,18 @@ export function mount(host) {
         viewer?.focus();
     }, {signal: lifecycle.signal});
     button.addEventListener('click', connect, {signal: lifecycle.signal});
-    if (!host.remoteDesktop?.openChannel) {
+    if (host.remoteDesktop?.listDestinations) {
+        machine.disabled = mode.disabled = button.disabled = true;
+        status.textContent = 'Loading remote desktops…';
+        host.remoteDesktop.listDestinations({signal: lifecycle.signal}).then(populate).catch(() => {
+            if (!lifecycle.signal.aborted) status.textContent = 'Remote desktop access is unavailable.';
+        });
+    } else if (host.remoteDesktop?.openChannel) {
+        const modes = host.remoteDesktop.monitorOnly ? ['monitor'] : ['monitor', 'workspace'];
+        populate((host.remoteDesktop.targets ?? defaultTargets).flatMap(([target, name]) =>
+            modes.map(mode => ({target, name, mode}))));
+    } else {
+        machine.disabled = mode.disabled = true;
         button.disabled = true;
         status.textContent = 'Remote desktop access is unavailable.';
     }

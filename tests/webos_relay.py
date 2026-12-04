@@ -89,6 +89,46 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await connection.receive(timeout=4)).type, WSMsgType.CLOSE)
         self.assertFalse(self.relay.connected)
 
+    async def test_workspace_assignment_and_independent_connections(self):
+        workspace_session = 'workspace-session'
+        workspace = SimpleNamespace(kind='registered', sub=OTHER, sid=workspace_session,
+                                    deadline=self.owner.deadline)
+        sessions = {(OWNER, self.owner.sid), (OTHER, workspace_session)}
+        self.relay = OwnerRelay(ORIGIN, OWNER, '/usr/bin/cat', lambda sub, sid: (sub, sid) in sessions,
+                                clock=lambda: self.now, workspace={'subject': OTHER, 'command': '/usr/bin/cat'})
+        app = web.Application()
+        app.router.add_get(PATH, self.relay.websocket)
+        await self.client.close()
+        self.client = TestClient(TestServer(app))
+        await self.client.start_server()
+        listing = {'resource': 'remote-desktop', 'operation': 'list'}
+        monitor = {'target': 'llm-49', 'mode': 'monitor'}
+        desktop = {'target': 'llm-79', 'mode': 'workspace'}
+        self.assertEqual(self.relay.issue(self.owner, listing), {'destinations': [monitor]})
+        self.assertEqual(self.relay.issue(workspace, listing), {'destinations': [desktop]})
+        for principal, wrong in [(workspace, monitor), (self.owner, desktop),
+                                 (workspace, desktop | {'mode': 'monitor'})]:
+            with self.assertRaises(Denied):
+                self.relay.issue(principal, FIELDS | wrong)
+        third = SimpleNamespace(kind='registered', sub='user:33333333-3333-4333-8333-333333333333',
+                                sid='unassigned', deadline=self.owner.deadline)
+        sessions.add((third.sub, third.sid))
+        self.assertEqual(self.relay.issue(third, listing), {'destinations': []})
+        with self.assertRaises(Denied):
+            self.relay.issue(third, FIELDS | desktop)
+        with self.assertRaises(Denied):
+            self.relay.issue(SimpleNamespace(kind='anonymous'), listing)
+        active_monitor = await self.connect(self.relay.issue(self.owner, FIELDS)['ticket'])
+        active_workspace = await self.connect(self.relay.issue(workspace, FIELDS | desktop)['ticket'])
+        await self.denied(self.relay.issue(workspace, FIELDS | desktop)['ticket'])
+        await active_workspace.send_bytes(b'workspace')
+        self.assertEqual((await active_workspace.receive(timeout=3)).data, b'workspace')
+        sessions.remove((OTHER, workspace_session))
+        self.assertEqual((await active_workspace.receive(timeout=4)).type, WSMsgType.CLOSE)
+        await active_monitor.send_bytes(b'monitor')
+        self.assertEqual((await active_monitor.receive(timeout=3)).data, b'monitor')
+        await active_monitor.close()
+
 
 if __name__ == '__main__':
     unittest.main()

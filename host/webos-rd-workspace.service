@@ -1,0 +1,24 @@
+[Unit]
+Description=Private XFCE desktop for the WebOS QA workspace
+After=local-fs.target
+
+[Service]
+Type=simple
+User=webos-rd-qa
+Group=webos-rd-qa
+UMask=0077
+RuntimeDirectory=webos-rd-workspace
+RuntimeDirectoryMode=0700
+StateDirectory=webos-rd-workspace
+StateDirectoryMode=0700
+ExecStart=/usr/local/libexec/webos-rd-workspace-session
+Restart=always
+RestartSec=3
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
