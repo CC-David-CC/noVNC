@@ -7,19 +7,43 @@ export function mount(host) {
     const root = element.attachShadow({mode: 'open'});
     root.innerHTML = `
         <link rel="stylesheet" href="${new URL('./webos.css', import.meta.url)}">
-        <header><label>Machine <select name="machine" aria-label="Machine"></select></label>
-            <label>Session <select name="mode" aria-label="Session">
-                <option value="monitor" selected>Share monitor</option>
-                <option value="workspace">My workspace</option>
-            </select></label><label>Scale <select name="scale" aria-label="Scale">
-                <option value="native">Native pixels</option>
-                <option value="fit">Fit window</option>
-            </select></label><button type="button">Connect</button><span role="status"></span></header>
-        <form hidden><label>Username <input name="username" autocomplete="off"></label>
-            <label>Password <input name="password" type="password" autocomplete="off"></label>
-            <button>Sign in to remote desktop</button></form>
-        <div class="screen"></div>`;
-    const button = root.querySelector('header button');
+        <div class="desktop">
+            <header>
+                <div class="selectors" hidden>
+                    <label>Machine<select name="machine" aria-label="Machine"></select></label>
+                    <label>Session<select name="mode" aria-label="Session">
+                        <option value="monitor" selected>Shared monitor</option>
+                        <option value="workspace">My workspace</option>
+                    </select></label>
+                    <label>Scale<select name="scale" aria-label="Scale">
+                        <option value="native">Native pixels</option>
+                        <option value="fit">Fit window</option>
+                    </select></label>
+                </div>
+                <div class="actions">
+                    <button type="button" class="connect" disabled>Connect</button>
+                    <button type="button" class="refresh" hidden>Refresh list</button>
+                </div>
+            </header>
+            <div role="status" aria-live="polite"></div>
+            <form hidden><label>Username <input name="username" autocomplete="off"></label>
+                <label>Password <input name="password" type="password" autocomplete="off"></label>
+                <button>Sign in to remote desktop</button></form>
+            <section class="welcome">
+                <div>
+                    <h2></h2>
+                    <p class="hint"></p>
+                    <p class="scale-tip" hidden></p>
+                </div>
+            </section>
+            <div class="screen"></div>
+        </div>`;
+    const button = root.querySelector('.connect');
+    const refresh = root.querySelector('.refresh');
+    const selectors = root.querySelector('.selectors');
+    const welcome = root.querySelector('.welcome');
+    const hint = root.querySelector('.hint');
+    const scaleTip = root.querySelector('.scale-tip');
     const machine = root.querySelector('[name=machine]');
     const mode = root.querySelector('[name=mode]');
     const scale = root.querySelector('[name=scale]');
@@ -32,7 +56,27 @@ export function mount(host) {
     let viewer = null;
     let destinations = [];
 
+    function explain(title, message, showScale = false) {
+        welcome.hidden = false;
+        welcome.querySelector('h2').textContent = title;
+        hint.textContent = message;
+        scaleTip.hidden = !showScale;
+        applyScale();
+    }
+
+    function explainSession() {
+        if (!mode.value || attempt) return;
+        if (mode.value === 'monitor') {
+            explain('Shared monitor', 'This opens the assigned monitor. People at that screen may see your actions. Input depends on the remote session.', true);
+        } else {
+            explain('My workspace', 'This desktop runs separately from the shared monitor. It resizes with your window. Input depends on the remote session.', true);
+        }
+    }
+
     function applyScale() {
+        scaleTip.textContent = scale.value === 'native' ?
+            'The native view matches your display density. Choose Fit window for a scaled view.' :
+            'Fit window scales the desktop to the space available.';
         if (viewer) viewer.viewportPixelRatio = scale.value === 'native' ? doc.defaultView.devicePixelRatio : null;
     }
     function observeDensity() {
@@ -52,24 +96,78 @@ export function mount(host) {
         if (mode.selectedOptions[0]?.disabled || !mode.value) {
             mode.value = Array.from(mode.options).find(option => !option.disabled)?.value ?? '';
         }
+        explainSession();
     }
 
-    function populate(list) {
+    function controls(enabled) {
+        button.disabled = machine.disabled = mode.disabled = scale.disabled = !enabled;
+        selectors.hidden = !enabled;
+    }
+
+    function populate(list, previous = {}) {
         if (lifecycle.signal.aborted) return;
-        destinations = list;
+        destinations = list.filter(d => typeof d?.target === 'string' && d.target &&
+            (d.mode === 'monitor' || d.mode === 'workspace'));
         machine.replaceChildren();
-        for (const [id, name] of new Map(list.map(d => [d.target, d.name ?? d.target]))) {
+        for (const [id, name] of new Map(destinations.map(d => [d.target, d.name || d.target]))) {
             const option = doc.createElement('option');
             option.value = id;
             option.textContent = name;
             machine.append(option);
         }
+        if (destinations.some(d => d.target === previous.target)) machine.value = previous.target;
+        mode.value = previous.mode || 'monitor';
         selectMachine();
-        button.disabled = !list.length || !host.remoteDesktop?.openChannel;
-        machine.disabled = mode.disabled = button.disabled;
-        status.textContent = list.length ? '' : 'No remote desktop is assigned to this account.';
+        controls(Boolean(destinations.length && host.remoteDesktop?.openChannel));
+        if (!destinations.length) {
+            status.textContent = 'No remote desktop is assigned to this account.';
+            explain('How to get access', 'Sign in with an assigned account or ask an administrator for access. Refresh the list after an assignment changes.');
+        } else if (!host.remoteDesktop?.openChannel) {
+            status.textContent = 'Remote desktop access is unavailable.';
+            explain('Connection unavailable', 'Reopen Remote Desktop in a signed-in WebOS session.');
+        } else {
+            status.textContent = 'Choose a desktop, then select Connect.';
+        }
     }
-    machine.addEventListener('change', selectMachine, {signal: lifecycle.signal});
+
+    async function loadDestinations() {
+        if (lifecycle.signal.aborted || attempt || refresh.disabled) return;
+        const previous = {target: machine.value, mode: mode.value};
+        refresh.disabled = true;
+        controls(false);
+        machine.replaceChildren();
+        destinations = [];
+        status.textContent = 'Loading remote desktops…';
+        explain('Checking access', 'Only desktops assigned to this account will appear.');
+        const request = new AbortController();
+        const stop = () => request.abort();
+        const timeout = setTimeout(stop, 20000);
+        lifecycle.signal.addEventListener('abort', stop, {once: true});
+        try {
+            const expired = new Promise((resolve, reject) => {
+                request.signal.addEventListener('abort', () => reject(new Error('Lookup canceled.')), {once: true});
+            });
+            const list = host.remoteDesktop.listDestinations({signal: request.signal});
+            populate(await Promise.race([list, expired]), previous);
+        } catch {
+            if (lifecycle.signal.aborted) return;
+            status.textContent = 'Remote desktop access is unavailable.';
+            explain(request.signal.aborted ? 'The list took too long' : 'Could not load desktops',
+                'Refresh the list to try again. If the problem continues, check your WebOS sign-in.');
+        } finally {
+            clearTimeout(timeout);
+            lifecycle.signal.removeEventListener('abort', stop);
+            refresh.disabled = false;
+        }
+    }
+
+    function changeDestination() {
+        selectMachine();
+        status.textContent = 'Choose a desktop, then select Connect.';
+    }
+    machine.addEventListener('change', changeDestination, {signal: lifecycle.signal});
+    mode.addEventListener('change', changeDestination, {signal: lifecycle.signal});
+    refresh.addEventListener('click', loadDestinations, {signal: lifecycle.signal});
 
     function reset(message) {
         attempt?.abort();
@@ -80,9 +178,19 @@ export function mount(host) {
         form.reset();
         form.hidden = true;
         button.textContent = 'Connect';
-        machine.disabled = false;
-        mode.disabled = false;
+        screen.replaceChildren();
+        if (lifecycle.signal.aborted) return;
+        controls(Boolean(destinations.length));
+        refresh.hidden = !host.remoteDesktop?.listDestinations;
         status.textContent = message;
+        if (message === 'Disconnected.') {
+            explainSession();
+        } else {
+            explain('Try connecting again', refresh.hidden ?
+                'Check the selected desktop and choose Connect to try again.' :
+                'Choose Connect to try again, or refresh the list to check your assignments. The app waits for you to reconnect.', true);
+        }
+        button.focus();
     }
 
     async function connect() {
@@ -90,6 +198,9 @@ export function mount(host) {
             reset('Disconnected.');
             return;
         }
+        if (!destinations.some(d => d.target === machine.value && d.mode === mode.value)) return;
+        refresh.hidden = true;
+        welcome.hidden = true;
         const current = new AbortController();
         attempt = current;
         button.textContent = 'Cancel';
@@ -114,7 +225,8 @@ export function mount(host) {
             const options = {signal: current.signal};
             session.addEventListener('connect', () => {
                 button.textContent = 'Disconnect';
-                status.textContent = `Connected to ${label}.`;
+                const input = session.viewOnly ? 'View only.' : 'Input depends on remote permissions.';
+                status.textContent = `Connected to ${label} · ${mode.selectedOptions[0].textContent}. ${input}`;
                 session.focus();
             }, options);
             session.addEventListener('disconnect', event => {
@@ -130,6 +242,7 @@ export function mount(host) {
                     input.disabled = !types.includes(input.name);
                     input.parentElement.hidden = input.disabled;
                 }
+                status.textContent = 'Remote sign-in requested. Cancel to disconnect.';
                 form.hidden = false;
                 form.querySelector('input:enabled')?.focus();
             }, options);
@@ -146,25 +259,23 @@ export function mount(host) {
         viewer?.focus();
     }, {signal: lifecycle.signal});
     button.addEventListener('click', connect, {signal: lifecycle.signal});
+    controls(false);
     if (host.remoteDesktop?.listDestinations) {
-        machine.disabled = mode.disabled = button.disabled = true;
-        status.textContent = 'Loading remote desktops…';
-        host.remoteDesktop.listDestinations({signal: lifecycle.signal}).then(populate).catch(() => {
-            if (!lifecycle.signal.aborted) status.textContent = 'Remote desktop access is unavailable.';
-        });
+        refresh.hidden = false;
+        void loadDestinations();
     } else if (host.remoteDesktop?.openChannel) {
         const modes = host.remoteDesktop.monitorOnly ? ['monitor'] : ['monitor', 'workspace'];
         populate((host.remoteDesktop.targets ?? defaultTargets).flatMap(([target, name]) =>
             modes.map(mode => ({target, name, mode}))));
     } else {
-        machine.disabled = mode.disabled = true;
-        button.disabled = true;
         status.textContent = 'Remote desktop access is unavailable.';
+        explain('Sign in to WebOS', 'Remote Desktop needs a signed-in account with an assigned desktop. Sign in from the Desktop panel, then reopen this app.');
     }
     function dispose() {
+        if (lifecycle.signal.aborted) return;
         lifecycle.abort();
         reset('');
     }
     host.onDispose?.(dispose);
-    return {element, dispose, focus: () => viewer ? viewer.focus() : button.focus()};
+    return {element, dispose, focus: () => viewer ? viewer.focus() : (button.disabled ? refresh : button).focus()};
 }

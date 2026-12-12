@@ -1,3 +1,28 @@
+## Remote Desktop in WebOS
+
+Sign in and open **System Tools → Remote Desktop**. Choose an assigned machine and session, then select **Connect**. Opening the window only checks your assignments. A WebOS account or administrative role alone does not grant access to a remote desktop.
+
+* **Shared monitor** opens the assigned display. People at that screen may see your actions.
+* **My workspace** opens a separate desktop that resizes with the window.
+* **Native pixels** uses your display density. **Fit window** scales the display to the space available.
+
+The session name describes which screen opens. It does not grant permission to control that screen. The viewer displays **View only** if it reports that restriction. Otherwise the remote session determines which actions it accepts. On narrow screens the scale and disconnect controls stay available above the display.
+
+Use **Refresh list** after an assignment changes or a lookup fails. A stalled lookup times out after 20 seconds. **Cancel** stops a pending connection and **Disconnect** closes the active viewer. After an interruption, check the selection and choose **Connect** to try again. Connections never restart automatically.
+
+### Offline browser checks
+
+The window controls and a simulated display were tested with Chromium 141 on Intel UHD 620 and SwiftShader at 320, 390, 820 and 1366 pixels. These checks cover selection, retry, keyboard focus, emulated touch and disposal. They do not establish real streaming performance, video decoding support, remote input permissions or physical phone compatibility.
+
+With Python Playwright and its Chromium browser installed, choose an output folder outside the checkout and run the following from this repository. Replace Intel with your expected hardware renderer. The fixture blocks network traffic, replaces the display with a local stand-in and supplies synthetic account assignments.
+
+```sh
+python tests/webos_desktop.py --renderer gpu --adapter Intel --output "$OUTPUT" --widths 320 390 820 1366
+python tests/webos_desktop.py --renderer software --output "$OUTPUT" --widths 320 390 820 1366
+```
+
+[WebOS integration notes](WEBOS.md)
+
 ## noVNC: HTML VNC client library and application
 
 [![Test Status](https://github.com/novnc/noVNC/workflows/Test/badge.svg)](https://github.com/novnc/noVNC/actions?query=workflow%3ATest)
